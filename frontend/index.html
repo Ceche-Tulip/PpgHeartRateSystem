@@ -54,13 +54,63 @@
             color: white;
         }
         
+        .status-recording {
+            background-color: #ec4899;
+            color: white;
+        }
+        
         .pulse-animation {
             animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        
+        .pulse-record {
+            animation: pulse-red 1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
         }
         
         @keyframes pulse {
             0%, 100% { opacity: 1; }
             50% { opacity: 0.5; }
+        }
+        
+        @keyframes pulse-red {
+            0%, 100% { background-color: #ef4444; }
+            50% { background-color: #dc2626; }
+        }
+        
+        .tab-active {
+            border-bottom: 3px solid #667eea;
+            color: #667eea;
+        }
+        
+        .tab-inactive {
+            border-bottom: 3px solid transparent;
+            color: #9ca3af;
+        }
+        
+        .record-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        
+        .record-table th, .record-table td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #e5e7eb;
+        }
+        
+        .record-table th {
+            background-color: #f9fafb;
+            font-weight: 600;
+            color: #374151;
+        }
+        
+        .record-table tr:hover {
+            background-color: #f3f4f6;
+            cursor: pointer;
+        }
+        
+        .record-selected {
+            background-color: #dbeafe;
         }
     </style>
 </head>
@@ -76,66 +126,217 @@
                     <!-- Header -->
                     <div class="mb-8">
                         <h1 class="text-4xl font-bold text-white mb-2">PPG Heart Rate Monitor</h1>
-                        <p class="text-gray-200">Real-time Photoplethysmography Signal Visualization</p>
+                        <p class="text-gray-200">Real-time Photoplethysmography Signal Visualization & Analysis</p>
                     </div>
 
-                    <!-- Control Panel -->
-                    <div class="bg-white rounded-lg shadow-lg p-6 mb-6">
-                        <div class="flex items-center justify-between flex-wrap gap-4">
-                            <div>
-                                <h2 class="text-lg font-semibold text-gray-800 mb-2">Connection Status</h2>
-                                <div class="flex items-center">
-                                    <div 
-                                        :class="['w-3 h-3 rounded-full', statusColorClass, connectionStatusAnimationClass]"
-                                    ></div>
-                                    <span class="ml-3 font-medium" :class="statusColorClass">
-                                        {{ connectionStatus }}
-                                    </span>
-                                    <span class="status-badge" :class="connectionStatusClass">
-                                        {{ connectionStatusLabel }}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div>
-                                <p class="text-sm text-gray-600 mb-2">User ID: <span class="font-bold">{{ userId }}</span></p>
-                                <p class="text-sm text-gray-600">Samples: <span class="font-bold">{{ sampleCount }}</span></p>
-                            </div>
-
+                    <!-- Tabs -->
+                    <div class="bg-white rounded-t-lg shadow-lg p-6 mb-0 border-b">
+                        <div class="flex gap-8">
                             <button
-                                @click="toggleConnection"
-                                :disabled="isConnecting"
-                                :class="[
-                                    'px-6 py-2 rounded-lg font-semibold transition-all',
-                                    isConnected
-                                        ? 'bg-red-500 hover:bg-red-600 text-white disabled:opacity-50'
-                                        : 'bg-blue-500 hover:bg-blue-600 text-white disabled:opacity-50'
-                                ]"
+                                @click="currentTab = 'realtime'"
+                                :class="['pb-4 font-semibold transition-all', currentTab === 'realtime' ? 'tab-active' : 'tab-inactive']"
                             >
-                                {{ isConnecting ? 'Connecting...' : (isConnected ? 'Disconnect' : 'Connect') }}
+                                📊 实时监控
+                            </button>
+                            <button
+                                @click="currentTab = 'history'"
+                                :class="['pb-4 font-semibold transition-all', currentTab === 'history' ? 'tab-active' : 'tab-inactive']"
+                            >
+                                📈 历史分析
                             </button>
                         </div>
                     </div>
 
-                    <!-- Chart -->
-                    <div class="bg-white rounded-lg shadow-lg p-6 mb-6">
-                        <h2 class="text-lg font-semibold text-gray-800 mb-4">PPG Signal</h2>
-                        <div ref="chartContainer" class="chart-container"></div>
+                    <!-- Content -->
+                    <div v-if="currentTab === 'realtime'" class="bg-white rounded-b-lg shadow-lg p-6 mb-6">
+                        <!-- Realtime Tab -->
+                        
+                        <!-- Connection Control Panel -->
+                        <div class="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg p-6 mb-6">
+                            <div class="flex items-center justify-between flex-wrap gap-4">
+                                <div>
+                                    <h2 class="text-lg font-semibold text-gray-800 mb-2">连接状态</h2>
+                                    <div class="flex items-center">
+                                        <div 
+                                            :class="['w-3 h-3 rounded-full', statusColorClass, connectionStatusAnimationClass]"
+                                        ></div>
+                                        <span class="ml-3 font-medium" :class="statusColorClass">
+                                            {{ connectionStatus }}
+                                        </span>
+                                        <span class="status-badge" :class="connectionStatusClass">
+                                            {{ connectionStatusLabel }}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <p class="text-sm text-gray-600 mb-2">用户 ID: <span class="font-bold">{{ userId }}</span></p>
+                                    <p class="text-sm text-gray-600">数据点: <span class="font-bold">{{ sampleCount }}</span></p>
+                                </div>
+
+                                <div class="flex gap-3">
+                                    <button
+                                        @click="toggleConnection"
+                                        :disabled="isConnecting"
+                                        :class="[
+                                            'px-6 py-2 rounded-lg font-semibold transition-all',
+                                            isConnected
+                                                ? 'bg-red-500 hover:bg-red-600 text-white disabled:opacity-50'
+                                                : 'bg-blue-500 hover:bg-blue-600 text-white disabled:opacity-50'
+                                        ]"
+                                    >
+                                        {{ isConnecting ? 'Connecting...' : (isConnected ? '断开连接' : '连接') }}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Recording Control Panel -->
+                        <div class="bg-gradient-to-r from-pink-50 to-red-50 rounded-lg p-6 mb-6">
+                            <div class="flex items-center justify-between flex-wrap gap-4">
+                                <div>
+                                    <h2 class="text-lg font-semibold text-gray-800 mb-2">录制控制</h2>
+                                    <div class="flex items-center" v-if="isRecording">
+                                        <div class="w-3 h-3 rounded-full bg-red-500 pulse-record"></div>
+                                        <span class="ml-3 font-medium text-red-600">
+                                            录制中... ({{ recordingDuration }}s)
+                                        </span>
+                                        <span class="status-badge status-recording">Recording</span>
+                                    </div>
+                                    <div class="flex items-center" v-else>
+                                        <div class="w-3 h-3 rounded-full bg-gray-400"></div>
+                                        <span class="ml-3 font-medium text-gray-600">
+                                            未录制
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div class="flex gap-3">
+                                    <button
+                                        @click="startRecording"
+                                        :disabled="!isConnected || isRecording || recordingLoading"
+                                        :class="[
+                                            'px-6 py-2 rounded-lg font-semibold transition-all',
+                                            'bg-green-500 hover:bg-green-600 text-white disabled:opacity-50'
+                                        ]"
+                                    >
+                                        {{ recordingLoading && !isRecording ? '启动中...' : '开始录制' }}
+                                    </button>
+                                    <button
+                                        @click="stopRecording"
+                                        :disabled="!isRecording || recordingLoading"
+                                        :class="[
+                                            'px-6 py-2 rounded-lg font-semibold transition-all',
+                                            'bg-red-500 hover:bg-red-600 text-white disabled:opacity-50'
+                                        ]"
+                                    >
+                                        {{ recordingLoading && isRecording ? '停止中...' : '停止录制' }}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Chart -->
+                        <div class="bg-white rounded-lg shadow p-6 mb-6">
+                            <h2 class="text-lg font-semibold text-gray-800 mb-4">PPG 信号波形</h2>
+                            <div ref="chartContainer" class="chart-container"></div>
+                        </div>
+
+                        <!-- Stats -->
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div class="bg-white rounded-lg shadow p-4">
+                                <p class="text-gray-600 text-sm">最大值</p>
+                                <p class="text-2xl font-bold text-blue-600">{{ maxValue.toFixed(2) }}</p>
+                            </div>
+                            <div class="bg-white rounded-lg shadow p-4">
+                                <p class="text-gray-600 text-sm">最小值</p>
+                                <p class="text-2xl font-bold text-blue-600">{{ minValue.toFixed(2) }}</p>
+                            </div>
+                            <div class="bg-white rounded-lg shadow p-4">
+                                <p class="text-gray-600 text-sm">平均值</p>
+                                <p class="text-2xl font-bold text-blue-600">{{ avgValue.toFixed(2) }}</p>
+                            </div>
+                        </div>
                     </div>
 
-                    <!-- Stats -->
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div class="bg-white rounded-lg shadow p-4">
-                            <p class="text-gray-600 text-sm">Max Value</p>
-                            <p class="text-2xl font-bold text-blue-600">{{ maxValue.toFixed(2) }}</p>
-                        </div>
-                        <div class="bg-white rounded-lg shadow p-4">
-                            <p class="text-gray-600 text-sm">Min Value</p>
-                            <p class="text-2xl font-bold text-blue-600">{{ minValue.toFixed(2) }}</p>
-                        </div>
-                        <div class="bg-white rounded-lg shadow p-4">
-                            <p class="text-gray-600 text-sm">Avg Value</p>
-                            <p class="text-2xl font-bold text-blue-600">{{ avgValue.toFixed(2) }}</p>
+                    <!-- History Tab -->
+                    <div v-if="currentTab === 'history'" class="bg-white rounded-b-lg shadow-lg p-6 mb-6">
+                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                            <!-- Left: Record List -->
+                            <div class="lg:col-span-1">
+                                <h2 class="text-lg font-semibold text-gray-800 mb-4">录制记录</h2>
+                                
+                                <div v-if="historyLoading" class="text-gray-500 text-center py-8">
+                                    <p>加载中...</p>
+                                </div>
+                                <div v-else-if="recordList.length === 0" class="text-gray-500 text-center py-8">
+                                    <p>暂无记录</p>
+                                </div>
+                                <div v-else class="border rounded-lg overflow-hidden">
+                                    <table class="record-table">
+                                        <thead>
+                                            <tr>
+                                                <th>ID</th>
+                                                <th>数据点</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr 
+                                                v-for="record in recordList" 
+                                                :key="record.id"
+                                                @click="selectRecord(record)"
+                                                :class="selectedRecord && selectedRecord.id === record.id ? 'record-selected' : ''"
+                                            >
+                                                <td class="font-medium">#{{ record.id }}</td>
+                                                <td>{{ record.point_count }}</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- Right: Record Detail & Chart -->
+                            <div class="lg:col-span-2">
+                                <div v-if="selectedRecord">
+                                    <h2 class="text-lg font-semibold text-gray-800 mb-4">记录详情 #{{ selectedRecord.id }}</h2>
+                                    
+                                    <div class="bg-gray-50 rounded-lg p-4 mb-6">
+                                        <div class="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <p class="text-sm text-gray-600">用户 ID</p>
+                                                <p class="text-lg font-bold">{{ selectedRecord.user_id }}</p>
+                                            </div>
+                                            <div>
+                                                <p class="text-sm text-gray-600">数据点数</p>
+                                                <p class="text-lg font-bold">{{ selectedRecord.point_count }}</p>
+                                            </div>
+                                            <div>
+                                                <p class="text-sm text-gray-600">采样率</p>
+                                                <p class="text-lg font-bold">{{ selectedRecord.sample_rate }} Hz</p>
+                                            </div>
+                                            <div>
+                                                <p class="text-sm text-gray-600">时长</p>
+                                                <p class="text-lg font-bold">{{ ((selectedRecord.end_ts_ms - selectedRecord.start_ts_ms) / 1000).toFixed(1) }}s</p>
+                                            </div>
+                                            <div class="col-span-2">
+                                                <p class="text-sm text-gray-600">记录时间</p>
+                                                <p class="text-sm text-gray-800">{{ new Date(selectedRecord.created_at).toLocaleString() }}</p>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div v-if="historyChartLoading" class="text-center py-8 text-gray-500">
+                                        <p>加载数据中...</p>
+                                    </div>
+                                    <div v-else-if="historyChartData.length > 0">
+                                        <h3 class="text-md font-semibold text-gray-800 mb-4">波形数据（支持缩放和平移）</h3>
+                                        <div ref="historyChartContainer" class="chart-container"></div>
+                                    </div>
+                                </div>
+                                <div v-else class="text-gray-500 text-center py-8">
+                                    <p>请选择一条记录查看详情</p>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -143,20 +344,37 @@
 
             setup() {
                 const chartContainer = ref(null);
+                const historyChartContainer = ref(null);
                 let chart = null;
+                let historyChart = null;
                 
+                const currentTab = ref('realtime');
                 const userId = ref(1);
                 const isConnected = ref(false);
                 const isConnecting = ref(false);
-                const connectionStatus = ref('Disconnected');
+                const connectionStatus = ref('未连接');
                 let ws = null;
                 let reconnectAttempts = 0;
                 let maxReconnectAttempts = 10;
+                
+                // Recording state
+                const isRecording = ref(false);
+                const recordingLoading = ref(false);
+                const recordingStartTime = ref(null);
+                const recordingDuration = ref(0);
+                let recordingTimer = null;
                 
                 // Signal data buffer (max 500 points)
                 const maxDataPoints = 500;
                 const signalData = ref([]);
                 const timeLabels = ref([]);
+                
+                // History
+                const historyLoading = ref(false);
+                const historyChartLoading = ref(false);
+                const recordList = ref([]);
+                const selectedRecord = ref(null);
+                const historyChartData = ref([]);
                 
                 // Statistics
                 const sampleCount = ref(0);
@@ -188,9 +406,9 @@
                 });
 
                 const connectionStatusLabel = computed(() => {
-                    if (isConnected.value) return 'Connected';
-                    if (isConnecting.value) return 'Connecting';
-                    return 'Disconnected';
+                    if (isConnected.value) return '已连接';
+                    if (isConnecting.value) return '连接中';
+                    return '未连接';
                 });
 
                 const connectionStatusAnimationClass = computed(() => {
@@ -259,11 +477,79 @@
                     }
                 };
 
+                // Initialize history chart with dataZoom
+                const initHistoryChart = () => {
+                    if (!historyChart && historyChartContainer.value && historyChartData.value.length > 0) {
+                        historyChart = echarts.init(historyChartContainer.value);
+                        
+                        const timeData = historyChartData.value.map(d => d.timestamp_ms);
+                        const valueData = historyChartData.value.map(d => d.value);
+                        
+                        const option = {
+                            animation: false,
+                            grid: {
+                                left: 60,
+                                right: 30,
+                                top: 30,
+                                bottom: 80,
+                                containLabel: false
+                            },
+                            xAxis: {
+                                type: 'category',
+                                data: timeData,
+                                boundaryGap: false,
+                                axisLabel: {
+                                    show: false
+                                }
+                            },
+                            yAxis: {
+                                type: 'value',
+                                scale: true
+                            },
+                            dataZoom: [
+                                {
+                                    type: 'slider',
+                                    show: true,
+                                    yAxisIndex: [0],
+                                    left: '9%',
+                                    start: 0,
+                                    end: 100,
+                                    handleSize: '100%',
+                                    handleStyle: {
+                                        color: '#667eea'
+                                    }
+                                }
+                            ],
+                            series: [{
+                                name: 'PPG Data',
+                                data: valueData,
+                                type: 'line',
+                                smooth: false,
+                                lineStyle: {
+                                    color: '#667eea',
+                                    width: 2
+                                },
+                                areaStyle: {
+                                    color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                                        { offset: 0, color: 'rgba(102, 126, 234, 0.3)' },
+                                        { offset: 1, color: 'rgba(102, 126, 234, 0)' }
+                                    ])
+                                },
+                                itemStyle: {
+                                    borderWidth: 0
+                                },
+                                symbolSize: 0
+                            }]
+                        };
+                        
+                        historyChart.setOption(option);
+                    }
+                };
+
                 // Update chart with sliding window
                 const updateChart = () => {
                     if (chart) {
                         if (signalData.value.length > maxDataPoints) {
-                            // Sliding window: keep only last maxDataPoints
                             const startIdx = signalData.value.length - maxDataPoints;
                             signalData.value = signalData.value.slice(startIdx);
                             timeLabels.value = timeLabels.value.slice(startIdx);
@@ -287,7 +573,7 @@
                     }
 
                     isConnecting.value = true;
-                    connectionStatus.value = 'Connecting...';
+                    connectionStatus.value = '连接中...';
                     reconnectAttempts = 0;
 
                     const wsUrl = `ws://localhost:8000/ws/realtime/${userId.value}`;
@@ -299,7 +585,7 @@
                             console.log('WebSocket connected');
                             isConnected.value = true;
                             isConnecting.value = false;
-                            connectionStatus.value = 'Connected';
+                            connectionStatus.value = '已连接';
                             reconnectAttempts = 0;
                         };
 
@@ -307,7 +593,6 @@
                             try {
                                 const message = JSON.parse(event.data);
                                 if (message.type === 'ppg_data' && message.samples) {
-                                    // Append new samples
                                     const now = Date.now();
                                     message.samples.forEach((value, index) => {
                                         signalData.value.push(value);
@@ -326,16 +611,15 @@
                             console.error('WebSocket error:', error);
                             isConnected.value = false;
                             isConnecting.value = false;
-                            connectionStatus.value = 'Error';
+                            connectionStatus.value = '错误';
                         };
 
                         ws.onclose = () => {
                             console.log('WebSocket closed');
                             isConnected.value = false;
                             isConnecting.value = false;
-                            connectionStatus.value = 'Disconnected';
+                            connectionStatus.value = '未连接';
                             
-                            // Exponential backoff reconnection
                             if (reconnectAttempts < maxReconnectAttempts) {
                                 const delay = Math.pow(2, reconnectAttempts) * 1000;
                                 console.log(`Attempting to reconnect in ${delay}ms (attempt ${reconnectAttempts + 1})`);
@@ -347,7 +631,7 @@
                         console.error('WebSocket connection error:', e);
                         isConnected.value = false;
                         isConnecting.value = false;
-                        connectionStatus.value = 'Error';
+                        connectionStatus.value = '错误';
                     }
                 };
 
@@ -359,8 +643,8 @@
                     }
                     isConnected.value = false;
                     isConnecting.value = false;
-                    connectionStatus.value = 'Disconnected';
-                    reconnectAttempts = maxReconnectAttempts; // Prevent auto-reconnect
+                    connectionStatus.value = '未连接';
+                    reconnectAttempts = maxReconnectAttempts;
                 };
 
                 // Toggle connection
@@ -372,26 +656,140 @@
                     }
                 };
 
+                // Recording functions
+                const startRecording = async () => {
+                    recordingLoading.value = true;
+                    try {
+                        const response = await fetch('http://localhost:8000/api/record/start', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ user_id: userId.value })
+                        });
+                        
+                        if (response.ok) {
+                            isRecording.value = true;
+                            recordingStartTime.value = Date.now();
+                            recordingDuration.value = 0;
+                            
+                            // Update duration every second
+                            recordingTimer = setInterval(() => {
+                                recordingDuration.value = Math.floor((Date.now() - recordingStartTime.value) / 1000);
+                            }, 1000);
+                            
+                            console.log('Recording started');
+                        } else {
+                            alert('Failed to start recording');
+                        }
+                    } catch (e) {
+                        console.error('Error starting recording:', e);
+                        alert('Error starting recording');
+                    } finally {
+                        recordingLoading.value = false;
+                    }
+                };
+
+                const stopRecording = async () => {
+                    recordingLoading.value = true;
+                    try {
+                        const response = await fetch('http://localhost:8000/api/record/stop', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ user_id: userId.value })
+                        });
+                        
+                        if (response.ok) {
+                            isRecording.value = false;
+                            if (recordingTimer) {
+                                clearInterval(recordingTimer);
+                            }
+                            recordingDuration.value = 0;
+                            
+                            console.log('Recording stopped');
+                            alert('录制已保存');
+                            
+                            // Reload history
+                            await loadRecordList();
+                        } else {
+                            alert('Failed to stop recording');
+                        }
+                    } catch (e) {
+                        console.error('Error stopping recording:', e);
+                        alert('Error stopping recording');
+                    } finally {
+                        recordingLoading.value = false;
+                    }
+                };
+
+                // Load record list
+                const loadRecordList = async () => {
+                    historyLoading.value = true;
+                    try {
+                        const response = await fetch(`http://localhost:8000/api/record/list/${userId.value}`);
+                        const data = await response.json();
+                        
+                        if (data.status === 'success') {
+                            recordList.value = data.records || [];
+                            if (recordList.value.length > 0 && !selectedRecord.value) {
+                                selectRecord(recordList.value[0]);
+                            }
+                        }
+                    } catch (e) {
+                        console.error('Error loading records:', e);
+                    } finally {
+                        historyLoading.value = false;
+                    }
+                };
+
+                // Select record
+                const selectRecord = async (record) => {
+                    selectedRecord.value = record;
+                    historyChartLoading.value = true;
+                    
+                    try {
+                        const response = await fetch(`http://localhost:8000/api/record/data/${record.id}`);
+                        const data = await response.json();
+                        
+                        if (data.status === 'success') {
+                            historyChartData.value = data.data || [];
+                            
+                            // Reinitialize chart
+                            if (historyChart) {
+                                historyChart.dispose();
+                                historyChart = null;
+                            }
+                            
+                            // Wait for DOM to update
+                            setTimeout(() => {
+                                initHistoryChart();
+                            }, 100);
+                        }
+                    } catch (e) {
+                        console.error('Error loading record data:', e);
+                    } finally {
+                        historyChartLoading.value = false;
+                    }
+                };
+
                 // Lifecycle
                 onMounted(() => {
                     initChart();
                     window.addEventListener('resize', () => {
-                        if (chart) {
-                            chart.resize();
-                        }
+                        if (chart) chart.resize();
+                        if (historyChart) historyChart.resize();
                     });
                 });
 
                 onUnmounted(() => {
                     disconnectWebSocket();
-                    if (chart) {
-                        chart.dispose();
-                    }
-                    window.removeEventListener('resize', () => {});
+                    if (recordingTimer) clearInterval(recordingTimer);
+                    if (chart) chart.dispose();
+                    if (historyChart) historyChart.dispose();
                 });
 
                 return {
+                    currentTab,
                     chartContainer,
+                    historyChartContainer,
                     userId,
                     isConnected,
                     isConnecting,
@@ -405,6 +803,18 @@
                     minValue,
                     avgValue,
                     toggleConnection,
+                    isRecording,
+                    recordingLoading,
+                    recordingDuration,
+                    startRecording,
+                    stopRecording,
+                    historyLoading,
+                    historyChartLoading,
+                    recordList,
+                    selectedRecord,
+                    historyChartData,
+                    loadRecordList,
+                    selectRecord,
                     signalData,
                     timeLabels
                 };
@@ -413,3 +823,4 @@
     </script>
 </body>
 </html>
+
