@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PPG Heart Rate Monitor - Realtime Dashboard</title>
+    
+    <!-- Vue 3 via CDN -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    
+    <!-- ECharts via CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.4.3/echarts.min.js"></script>
+    
+    <!-- TailwindCSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .chart-container {
+            width: 100%;
+            height: 600px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        
+        .status-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 14px;
+            font-weight: 500;
+            margin-left: 10px;
+        }
+        
+        .status-connected {
+            background-color: #10b981;
+            color: white;
+        }
+        
+        .status-disconnected {
+            background-color: #ef4444;
+            color: white;
+        }
+        
+        .status-connecting {
+            background-color: #f59e0b;
+            color: white;
+        }
+        
+        .pulse-animation {
+            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+    </style>
+</head>
+<body>
+    <div id="app"></div>
+    
+    <script>
+        const { createApp, ref, computed, onMounted, onUnmounted } = Vue;
+
+        createApp({
+            template: `
+                <div class="container mx-auto">
+                    <!-- Header -->
+                    <div class="mb-8">
+                        <h1 class="text-4xl font-bold text-white mb-2">PPG Heart Rate Monitor</h1>
+                        <p class="text-gray-200">Real-time Photoplethysmography Signal Visualization</p>
+                    </div>
+
+                    <!-- Control Panel -->
+                    <div class="bg-white rounded-lg shadow-lg p-6 mb-6">
+                        <div class="flex items-center justify-between flex-wrap gap-4">
+                            <div>
+                                <h2 class="text-lg font-semibold text-gray-800 mb-2">Connection Status</h2>
+                                <div class="flex items-center">
+                                    <div 
+                                        :class="['w-3 h-3 rounded-full', statusColorClass, connectionStatusAnimationClass]"
+                                    ></div>
+                                    <span class="ml-3 font-medium" :class="statusColorClass">
+                                        {{ connectionStatus }}
+                                    </span>
+                                    <span class="status-badge" :class="connectionStatusClass">
+                                        {{ connectionStatusLabel }}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div>
+                                <p class="text-sm text-gray-600 mb-2">User ID: <span class="font-bold">{{ userId }}</span></p>
+                                <p class="text-sm text-gray-600">Samples: <span class="font-bold">{{ sampleCount }}</span></p>
+                            </div>
+
+                            <button
+                                @click="toggleConnection"
+                                :disabled="isConnecting"
+                                :class="[
+                                    'px-6 py-2 rounded-lg font-semibold transition-all',
+                                    isConnected
+                                        ? 'bg-red-500 hover:bg-red-600 text-white disabled:opacity-50'
+                                        : 'bg-blue-500 hover:bg-blue-600 text-white disabled:opacity-50'
+                                ]"
+                            >
+                                {{ isConnecting ? 'Connecting...' : (isConnected ? 'Disconnect' : 'Connect') }}
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Chart -->
+                    <div class="bg-white rounded-lg shadow-lg p-6 mb-6">
+                        <h2 class="text-lg font-semibold text-gray-800 mb-4">PPG Signal</h2>
+                        <div ref="chartContainer" class="chart-container"></div>
+                    </div>
+
+                    <!-- Stats -->
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div class="bg-white rounded-lg shadow p-4">
+                            <p class="text-gray-600 text-sm">Max Value</p>
+                            <p class="text-2xl font-bold text-blue-600">{{ maxValue.toFixed(2) }}</p>
+                        </div>
+                        <div class="bg-white rounded-lg shadow p-4">
+                            <p class="text-gray-600 text-sm">Min Value</p>
+                            <p class="text-2xl font-bold text-blue-600">{{ minValue.toFixed(2) }}</p>
+                        </div>
+                        <div class="bg-white rounded-lg shadow p-4">
+                            <p class="text-gray-600 text-sm">Avg Value</p>
+                            <p class="text-2xl font-bold text-blue-600">{{ avgValue.toFixed(2) }}</p>
+                        </div>
+                    </div>
+                </div>
+            `,
+
+            setup() {
+                const chartContainer = ref(null);
+                let chart = null;
+                
+                const userId = ref(1);
+                const isConnected = ref(false);
+                const isConnecting = ref(false);
+                const connectionStatus = ref('Disconnected');
+                let ws = null;
+                let reconnectAttempts = 0;
+                let maxReconnectAttempts = 10;
+                
+                // Signal data buffer (max 500 points)
+                const maxDataPoints = 500;
+                const signalData = ref([]);
+                const timeLabels = ref([]);
+                
+                // Statistics
+                const sampleCount = ref(0);
+                const maxValue = computed(() => {
+                    if (signalData.value.length === 0) return 0;
+                    return Math.max(...signalData.value);
+                });
+                const minValue = computed(() => {
+                    if (signalData.value.length === 0) return 0;
+                    return Math.min(...signalData.value);
+                });
+                const avgValue = computed(() => {
+                    if (signalData.value.length === 0) return 0;
+                    const sum = signalData.value.reduce((a, b) => a + b, 0);
+                    return sum / signalData.value.length;
+                });
+
+                // Status colors
+                const statusColorClass = computed(() => {
+                    if (isConnected.value) return 'text-green-500';
+                    if (isConnecting.value) return 'text-yellow-500';
+                    return 'text-red-500';
+                });
+
+                const connectionStatusClass = computed(() => {
+                    if (isConnected.value) return 'status-connected';
+                    if (isConnecting.value) return 'status-connecting';
+                    return 'status-disconnected';
+                });
+
+                const connectionStatusLabel = computed(() => {
+                    if (isConnected.value) return 'Connected';
+                    if (isConnecting.value) return 'Connecting';
+                    return 'Disconnected';
+                });
+
+                const connectionStatusAnimationClass = computed(() => {
+                    return isConnecting.value ? 'pulse-animation' : '';
+                });
+
+                // Initialize ECharts
+                const initChart = () => {
+                    if (!chart && chartContainer.value) {
+                        chart = echarts.init(chartContainer.value);
+                        
+                        const option = {
+                            animation: false,
+                            grid: {
+                                left: 60,
+                                right: 30,
+                                top: 30,
+                                bottom: 40,
+                                containLabel: false
+                            },
+                            xAxis: {
+                                type: 'category',
+                                data: timeLabels.value,
+                                boundaryGap: false,
+                                axisLabel: {
+                                    show: false
+                                },
+                                axisLine: {
+                                    lineStyle: {
+                                        color: '#ccc'
+                                    }
+                                }
+                            },
+                            yAxis: {
+                                type: 'value',
+                                scale: true,
+                                axisLine: {
+                                    lineStyle: {
+                                        color: '#ccc'
+                                    }
+                                }
+                            },
+                            series: [{
+                                name: 'PPG Signal',
+                                data: signalData.value,
+                                type: 'line',
+                                smooth: false,
+                                lineStyle: {
+                                    color: '#667eea',
+                                    width: 2
+                                },
+                                areaStyle: {
+                                    color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                                        { offset: 0, color: 'rgba(102, 126, 234, 0.3)' },
+                                        { offset: 1, color: 'rgba(102, 126, 234, 0)' }
+                                    ])
+                                },
+                                itemStyle: {
+                                    borderWidth: 0
+                                },
+                                symbolSize: 0
+                            }]
+                        };
+                        
+                        chart.setOption(option);
+                    }
+                };
+
+                // Update chart with sliding window
+                const updateChart = () => {
+                    if (chart) {
+                        if (signalData.value.length > maxDataPoints) {
+                            // Sliding window: keep only last maxDataPoints
+                            const startIdx = signalData.value.length - maxDataPoints;
+                            signalData.value = signalData.value.slice(startIdx);
+                            timeLabels.value = timeLabels.value.slice(startIdx);
+                        }
+
+                        chart.setOption({
+                            xAxis: {
+                                data: timeLabels.value
+                            },
+                            series: [{
+                                data: signalData.value
+                            }]
+                        });
+                    }
+                };
+
+                // WebSocket connection
+                const connectWebSocket = () => {
+                    if (isConnected.value || isConnecting.value) {
+                        return;
+                    }
+
+                    isConnecting.value = true;
+                    connectionStatus.value = 'Connecting...';
+                    reconnectAttempts = 0;
+
+                    const wsUrl = `ws://localhost:8000/ws/realtime/${userId.value}`;
+                    
+                    try {
+                        ws = new WebSocket(wsUrl);
+
+                        ws.onopen = () => {
+                            console.log('WebSocket connected');
+                            isConnected.value = true;
+                            isConnecting.value = false;
+                            connectionStatus.value = 'Connected';
+                            reconnectAttempts = 0;
+                        };
+
+                        ws.onmessage = (event) => {
+                            try {
+                                const message = JSON.parse(event.data);
+                                if (message.type === 'ppg_data' && message.samples) {
+                                    // Append new samples
+                                    const now = Date.now();
+                                    message.samples.forEach((value, index) => {
+                                        signalData.value.push(value);
+                                        timeLabels.value.push(`+${(message.samples.length - index)}ms`);
+                                    });
+
+                                    sampleCount.value += message.samples.length;
+                                    updateChart();
+                                }
+                            } catch (e) {
+                                console.error('Error processing message:', e);
+                            }
+                        };
+
+                        ws.onerror = (error) => {
+                            console.error('WebSocket error:', error);
+                            isConnected.value = false;
+                            isConnecting.value = false;
+                            connectionStatus.value = 'Error';
+                        };
+
+                        ws.onclose = () => {
+                            console.log('WebSocket closed');
+                            isConnected.value = false;
+                            isConnecting.value = false;
+                            connectionStatus.value = 'Disconnected';
+                            
+                            // Exponential backoff reconnection
+                            if (reconnectAttempts < maxReconnectAttempts) {
+                                const delay = Math.pow(2, reconnectAttempts) * 1000;
+                                console.log(`Attempting to reconnect in ${delay}ms (attempt ${reconnectAttempts + 1})`);
+                                setTimeout(connectWebSocket, delay);
+                                reconnectAttempts++;
+                            }
+                        };
+                    } catch (e) {
+                        console.error('WebSocket connection error:', e);
+                        isConnected.value = false;
+                        isConnecting.value = false;
+                        connectionStatus.value = 'Error';
+                    }
+                };
+
+                // Disconnect WebSocket
+                const disconnectWebSocket = () => {
+                    if (ws) {
+                        ws.close();
+                        ws = null;
+                    }
+                    isConnected.value = false;
+                    isConnecting.value = false;
+                    connectionStatus.value = 'Disconnected';
+                    reconnectAttempts = maxReconnectAttempts; // Prevent auto-reconnect
+                };
+
+                // Toggle connection
+                const toggleConnection = () => {
+                    if (isConnected.value) {
+                        disconnectWebSocket();
+                    } else {
+                        connectWebSocket();
+                    }
+                };
+
+                // Lifecycle
+                onMounted(() => {
+                    initChart();
+                    window.addEventListener('resize', () => {
+                        if (chart) {
+                            chart.resize();
+                        }
+                    });
+                });
+
+                onUnmounted(() => {
+                    disconnectWebSocket();
+                    if (chart) {
+                        chart.dispose();
+                    }
+                    window.removeEventListener('resize', () => {});
+                });
+
+                return {
+                    chartContainer,
+                    userId,
+                    isConnected,
+                    isConnecting,
+                    connectionStatus,
+                    connectionStatusLabel,
+                    connectionStatusClass,
+                    statusColorClass,
+                    connectionStatusAnimationClass,
+                    sampleCount,
+                    maxValue,
+                    minValue,
+                    avgValue,
+                    toggleConnection,
+                    signalData,
+                    timeLabels
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
