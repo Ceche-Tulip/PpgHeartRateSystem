@@ -1,0 +1,10 @@
+# Web 框架与服务器
+fastapi==0.110.0
+uvicorn[standard]==0.29.0  
+
+# 数据库与异步 ORM
+SQLAlchemy==2.0.29
+aiosqlite==0.20.0
+
+# 数据校验与格式化
+pydantic==2.6.4
