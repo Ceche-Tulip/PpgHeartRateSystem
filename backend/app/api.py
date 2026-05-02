@@ -1,13 +1,20 @@
 """
-API routes for device data handling.
+API routes for device data handling and recording control.
 """
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
-from typing import List
+from typing import List, Optional
+from datetime import datetime
+import asyncio
+import csv
 import logging
+from pathlib import Path
 
 from .ws import manager
+from .config import RECORDS_DIR, SAMPLE_RATE
+from .models import MeasurementRecord, User, get_session, init_db, async_session_local
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +51,44 @@ class PushResponse(BaseModel):
     status: str = "success"
     message: str
     samples_received: int
+
+
+class RecordingRequest(BaseModel):
+    """Request to start/stop recording."""
+    user_id: int = Field(..., description="User ID")
+    
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "user_id": 1
+            }
+        }
+
+
+class RecordingResponse(BaseModel):
+    """Response for recording control."""
+    status: str = "success"
+    message: str
+    user_id: int
+
+
+class RecordResponse(BaseModel):
+    """Response for record data."""
+    id: int
+    user_id: int
+    start_ts_ms: int
+    end_ts_ms: int
+    sample_rate: int
+    point_count: int
+    file_path: str
+    created_at: str
+
+
+class RecordListResponse(BaseModel):
+    """List of records for a user."""
+    status: str = "success"
+    user_id: int
+    records: List[RecordResponse]
 
 
 @router.post("/device/push", response_model=PushResponse)
@@ -103,6 +148,239 @@ async def device_push(payload: DevicePushPayload):
         raise
     except Exception as e:
         logger.error(f"Error processing device push: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@router.post("/record/start", response_model=RecordingResponse)
+async def start_recording(request: RecordingRequest):
+    """
+    Start recording PPG data for a user.
+    
+    Args:
+        request: Recording request with user_id
+        
+    Returns:
+        RecordingResponse: Confirmation that recording started
+        
+    Example:
+        POST /api/record/start
+        {
+            "user_id": 1
+        }
+    """
+    try:
+        user_id = request.user_id
+        timestamp_ms = int(datetime.now().timestamp() * 1000)
+        
+        manager.start_recording(user_id, timestamp_ms)
+        
+        return RecordingResponse(
+            status="success",
+            message=f"Recording started for user_id={user_id}",
+            user_id=user_id
+        )
+    
+    except Exception as e:
+        logger.error(f"Error starting recording: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@router.post("/record/stop", response_model=RecordingResponse)
+async def stop_recording(request: RecordingRequest):
+    """
+    Stop recording PPG data for a user and save to CSV + database.
+    
+    Args:
+        request: Recording request with user_id
+        
+    Returns:
+        RecordingResponse: Confirmation that recording stopped
+        
+    Example:
+        POST /api/record/stop
+        {
+            "user_id": 1
+        }
+    """
+    try:
+        user_id = request.user_id
+        data_points, start_ts, end_ts = manager.stop_recording(user_id)
+        
+        if data_points is None:
+            raise HTTPException(status_code=400, detail=f"No active recording for user_id={user_id}")
+        
+        # Generate CSV filename
+        filename = f"record_{user_id}_{start_ts}.csv"
+        filepath = RECORDS_DIR / filename
+        
+        # Write CSV to file (use asyncio.to_thread to avoid blocking)
+        def write_csv():
+            with open(filepath, 'w', newline='') as f:
+                writer = csv.writer(f)
+                writer.writerow(['timestamp_ms', 'value'])
+                # Simple approximation: evenly space timestamps
+                time_step = (end_ts - start_ts) / len(data_points) if data_points else 0
+                for i, value in enumerate(data_points):
+                    ts = start_ts + int(i * time_step)
+                    writer.writerow([ts, value])
+        
+        await asyncio.to_thread(write_csv)
+        logger.info(f"Recorded data saved to {filepath}")
+        
+        # Save record metadata to database
+        if async_session_local:
+            async with async_session_local() as session:
+                # Ensure user exists
+                result = await session.execute(select(User).where(User.id == user_id))
+                user = result.scalar_one_or_none()
+                
+                if not user:
+                    user = User(id=user_id, name=f"User {user_id}")
+                    session.add(user)
+                    await session.flush()
+                
+                # Create measurement record
+                record = MeasurementRecord(
+                    user_id=user_id,
+                    start_ts_ms=start_ts,
+                    end_ts_ms=end_ts,
+                    sample_rate=SAMPLE_RATE,
+                    point_count=len(data_points),
+                    file_path=str(filepath)
+                )
+                session.add(record)
+                await session.commit()
+                logger.info(f"Recorded metadata saved to database for user_id={user_id}")
+        
+        return RecordingResponse(
+            status="success",
+            message=f"Recording stopped and saved for user_id={user_id}. {len(data_points)} samples recorded.",
+            user_id=user_id
+        )
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error stopping recording: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@router.get("/record/list/{user_id}", response_model=RecordListResponse)
+async def list_records(user_id: int):
+    """
+    List all records for a user.
+    
+    Args:
+        user_id (int): Target user ID
+        
+    Returns:
+        RecordListResponse: List of records with metadata
+        
+    Example:
+        GET /api/record/list/1
+    """
+    try:
+        if not async_session_local:
+            raise HTTPException(status_code=500, detail="Database not initialized")
+        
+        records = []
+        async with async_session_local() as session:
+            result = await session.execute(
+                select(MeasurementRecord)
+                .where(MeasurementRecord.user_id == user_id)
+                .order_by(MeasurementRecord.created_at.desc())
+            )
+            db_records = result.scalars().all()
+            
+            for rec in db_records:
+                records.append(RecordResponse(
+                    id=rec.id,
+                    user_id=rec.user_id,
+                    start_ts_ms=rec.start_ts_ms,
+                    end_ts_ms=rec.end_ts_ms,
+                    sample_rate=rec.sample_rate,
+                    point_count=rec.point_count,
+                    file_path=rec.file_path,
+                    created_at=rec.created_at.isoformat()
+                ))
+        
+        return RecordListResponse(
+            status="success",
+            user_id=user_id,
+            records=records
+        )
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error listing records: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@router.get("/record/data/{record_id}")
+async def get_record_data(record_id: int):
+    """
+    Get CSV data for a specific record.
+    
+    Args:
+        record_id (int): Record ID
+        
+    Returns:
+        dict: Record data and metadata
+        
+    Example:
+        GET /api/record/data/1
+    """
+    try:
+        if not async_session_local:
+            raise HTTPException(status_code=500, detail="Database not initialized")
+        
+        async with async_session_local() as session:
+            result = await session.execute(
+                select(MeasurementRecord)
+                .where(MeasurementRecord.id == record_id)
+            )
+            record = result.scalar_one_or_none()
+            
+            if not record:
+                raise HTTPException(status_code=404, detail=f"Record {record_id} not found")
+            
+            # Read CSV data
+            def read_csv():
+                filepath = Path(record.file_path)
+                if not filepath.exists():
+                    return None
+                
+                data = []
+                with open(filepath, 'r') as f:
+                    reader = csv.DictReader(f)
+                    for row in reader:
+                        data.append({
+                            'timestamp_ms': int(row['timestamp_ms']),
+                            'value': float(row['value'])
+                        })
+                return data
+            
+            data = await asyncio.to_thread(read_csv)
+            
+            if data is None:
+                raise HTTPException(status_code=404, detail=f"CSV file not found for record {record_id}")
+            
+            return {
+                "status": "success",
+                "record_id": record.id,
+                "user_id": record.user_id,
+                "start_ts_ms": record.start_ts_ms,
+                "end_ts_ms": record.end_ts_ms,
+                "sample_rate": record.sample_rate,
+                "point_count": record.point_count,
+                "data": data
+            }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error retrieving record data: {e}")
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 

@@ -9,6 +9,8 @@ import logging
 
 from .ws import manager
 from . import api
+from .config import DATABASE_URL
+from .models import init_db, close_db
 
 # Configure logging
 logging.basicConfig(
@@ -50,13 +52,15 @@ logger.info("FastAPI application initialized with CORS support")
 
 @app.on_event("startup")
 async def startup_event():
-    """Log startup."""
+    """Initialize database and log startup."""
+    await init_db(DATABASE_URL)
     logger.info("FastAPI application started")
 
 
 @app.on_event("shutdown")
 async def shutdown_event():
-    """Log shutdown."""
+    """Close database and log shutdown."""
+    await close_db()
     logger.info("FastAPI application shutting down")
 
 
