@@ -5,21 +5,29 @@ API routes for device data handling and recording control.
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 import asyncio
 import csv
 import logging
 from pathlib import Path
 
 from .ws import manager
-from .config import RECORDS_DIR, SAMPLE_RATE
-from .models import MeasurementRecord, User, get_session, init_db, async_session_local
+from .config import RECORDS_DIR, SAMPLE_RATE, DATABASE_URL, DB_FILE
+from . import models
+from .models import MeasurementRecord, User, get_session, init_db
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 logger = logging.getLogger(__name__)
 
 # Create router
 router = APIRouter(prefix="/api", tags=["Device API"])
+
+
+async def ensure_db_ready() -> None:
+    if models.async_session_local is None:
+        logger.info(f"DB init requested at {DB_FILE}")
+        await init_db(DATABASE_URL)
 
 
 # Data models
@@ -34,6 +42,7 @@ class DevicePushPayload(BaseModel):
     """
     target_user_id: int = Field(..., description="Target user ID")
     timestamp: int = Field(..., description="Unix timestamp in milliseconds")
+    sample_rate: Optional[int] = Field(None, description="Sampling rate in Hz")
     data: List[float] = Field(..., description="PPG signal samples")
     
     class Config:
@@ -41,6 +50,7 @@ class DevicePushPayload(BaseModel):
             "example": {
                 "target_user_id": 1,
                 "timestamp": 1714643200000,
+                "sample_rate": 50,
                 "data": [99.5, 100.2, 101.1, 100.8, 99.9]
             }
         }
@@ -126,6 +136,7 @@ async def device_push(payload: DevicePushPayload):
             "type": "ppg_data",
             "user_id": payload.target_user_id,
             "timestamp": payload.timestamp,
+            "sample_rate": payload.sample_rate,
             "samples": payload.data,
             "sample_count": len(payload.data)
         }
@@ -228,8 +239,9 @@ async def stop_recording(request: RecordingRequest):
         logger.info(f"Recorded data saved to {filepath}")
         
         # Save record metadata to database
-        if async_session_local:
-            async with async_session_local() as session:
+        await ensure_db_ready()
+        if models.async_session_local:
+            async with models.async_session_local() as session:
                 # Ensure user exists
                 result = await session.execute(select(User).where(User.id == user_id))
                 user = result.scalar_one_or_none()
@@ -280,19 +292,27 @@ async def list_records(user_id: int):
         GET /api/record/list/1
     """
     try:
-        if not async_session_local:
+        await ensure_db_ready()
+        if models.async_session_local is None:
             raise HTTPException(status_code=500, detail="Database not initialized")
-        
+
+        if not DB_FILE.exists():
+            logger.warning(f"DB file missing: {DB_FILE}")
+
         records = []
-        async with async_session_local() as session:
+        async with models.async_session_local() as session:
             result = await session.execute(
                 select(MeasurementRecord)
                 .where(MeasurementRecord.user_id == user_id)
                 .order_by(MeasurementRecord.created_at.desc())
             )
             db_records = result.scalars().all()
-            
+
             for rec in db_records:
+                created_at = rec.created_at
+                if created_at.tzinfo is None:
+                    created_at = created_at.replace(tzinfo=timezone.utc)
+
                 records.append(RecordResponse(
                     id=rec.id,
                     user_id=rec.user_id,
@@ -301,19 +321,23 @@ async def list_records(user_id: int):
                     sample_rate=rec.sample_rate,
                     point_count=rec.point_count,
                     file_path=rec.file_path,
-                    created_at=rec.created_at.isoformat()
+                    created_at=created_at.isoformat()
                 ))
-        
+
         return RecordListResponse(
             status="success",
             user_id=user_id,
             records=records
         )
-    
+
+    except OperationalError:
+        logger.exception("Database operation failed; reinitializing and retrying list_records")
+        await init_db(DATABASE_URL)
+        return await list_records(user_id)
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error listing records: {e}")
+        logger.exception("Error listing records")
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
@@ -332,25 +356,29 @@ async def get_record_data(record_id: int):
         GET /api/record/data/1
     """
     try:
-        if not async_session_local:
+        await ensure_db_ready()
+        if models.async_session_local is None:
             raise HTTPException(status_code=500, detail="Database not initialized")
-        
-        async with async_session_local() as session:
+
+        if not DB_FILE.exists():
+            logger.warning(f"DB file missing: {DB_FILE}")
+
+        async with models.async_session_local() as session:
             result = await session.execute(
                 select(MeasurementRecord)
                 .where(MeasurementRecord.id == record_id)
             )
             record = result.scalar_one_or_none()
-            
+
             if not record:
                 raise HTTPException(status_code=404, detail=f"Record {record_id} not found")
-            
+
             # Read CSV data
             def read_csv():
                 filepath = Path(record.file_path)
                 if not filepath.exists():
                     return None
-                
+
                 data = []
                 with open(filepath, 'r') as f:
                     reader = csv.DictReader(f)
@@ -360,12 +388,12 @@ async def get_record_data(record_id: int):
                             'value': float(row['value'])
                         })
                 return data
-            
+
             data = await asyncio.to_thread(read_csv)
-            
+
             if data is None:
                 raise HTTPException(status_code=404, detail=f"CSV file not found for record {record_id}")
-            
+
             return {
                 "status": "success",
                 "record_id": record.id,
@@ -376,11 +404,15 @@ async def get_record_data(record_id: int):
                 "point_count": record.point_count,
                 "data": data
             }
-    
+
+    except OperationalError:
+        logger.exception("Database operation failed; reinitializing and retrying get_record_data")
+        await init_db(DATABASE_URL)
+        return await get_record_data(record_id)
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error retrieving record data: {e}")
+        logger.exception("Error retrieving record data")
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 

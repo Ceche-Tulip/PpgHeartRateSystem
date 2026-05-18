@@ -93,3 +93,43 @@ GET /api/record/data/{record_id} -> 解析 CSV 返回完整时序数组供前端
 防路径穿越: 读取 CSV 时，使用 (BASE_DIR / filename).resolve() 校验基础路径。
 
 弱网容错: 前端 WebSocket 必须实现指数退避重连机制。
+
+## ⚡ Quick Start
+
+按步骤在本机运行项目（假定已创建 conda 环境 `ppg`）：
+
+1. 激活环境并安装依赖：
+```powershell
+conda activate ppg
+pip install -r backend/requirements.txt
+pip install -r simulator/requirements.txt
+```
+
+2. 启动后端（在项目根目录，保留该终端）：
+```powershell
+python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+3. 启动模拟器（新终端）：
+```powershell
+conda activate ppg
+python simulator/sim_device.py
+```
+
+4. 打开前端（直接打开或用简单 HTTP 服务）：
+```powershell
+cd frontend
+python -m http.server 8080
+# 浏览 http://localhost:8080/index.html
+```
+
+5. 快速自检命令：
+```powershell
+# 健康检查
+curl http://127.0.0.1:8000/health
+
+# 发送测试推送（python 一行）
+python -c "import requests,time; print(requests.post('http://127.0.0.1:8000/api/device/push',json={'target_user_id':1,'timestamp':int(time.time()*1000),'data':[0.1,0.2,0.3]}).text)"
+```
+
+提示：若 `uvicorn` 控制台脚本不可用，使用 `python -m uvicorn ...` 运行可避免 PATH 问题。

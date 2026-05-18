@@ -27,7 +27,7 @@ app = FastAPI(
 )
 
 # CORS configuration
-CORS_ORIGINS = [
+CONNECTION_ORIGINS = [
     "http://localhost:3000",       # Standard dev port
     "http://localhost:5173",       # Vite dev port
     "http://localhost:8000",       # Local development
@@ -38,8 +38,9 @@ CORS_ORIGINS = [
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=CORS_ORIGINS,
-    allow_credentials=True,
+    allow_origins=CONNECTION_ORIGINS,
+    allow_origin_regex=r"^https?://.*$|^null$",
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

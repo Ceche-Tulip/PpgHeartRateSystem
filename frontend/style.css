@@ -1,0 +1,94 @@
+body {
+    font-family: "Space Grotesk", "Segoe UI", sans-serif;
+    background:
+        radial-gradient(circle at 10% 10%, rgba(59, 130, 246, 0.16), transparent 35%),
+        radial-gradient(circle at 85% 15%, rgba(16, 185, 129, 0.12), transparent 30%),
+        radial-gradient(circle at 20% 85%, rgba(244, 63, 94, 0.10), transparent 35%),
+        linear-gradient(135deg, #f8fafc 0%, #eef2f7 50%, #e8eef6 100%);
+    min-height: 100vh;
+    padding: 20px;
+}
+
+.mono {
+    font-family: "IBM Plex Mono", "Consolas", monospace;
+}
+
+.chart-container {
+    width: 100%;
+    min-width: 0;
+    height: 520px;
+    background: white;
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+    overflow: hidden;
+}
+
+.status-badge {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 14px;
+    font-weight: 500;
+    margin-left: 10px;
+}
+
+.status-connected { background-color: #10b981; color: white; }
+.status-disconnected { background-color: #ef4444; color: white; }
+.status-connecting { background-color: #f59e0b; color: white; }
+.status-recording { background-color: #ec4899; color: white; }
+
+.pulse-animation { animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+.pulse-record { animation: pulse-red 1s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+
+@keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+}
+
+@keyframes pulse-red {
+    0%, 100% { background-color: #ef4444; }
+    50% { background-color: #dc2626; }
+}
+
+.tab-active {
+    border-bottom: 3px solid #0ea5e9;
+    color: #0f172a;
+}
+
+.tab-inactive {
+    border-bottom: 3px solid transparent;
+    color: #64748b;
+}
+
+.record-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.record-table th,
+.record-table td {
+    padding: 12px;
+    text-align: left;
+    border-bottom: 1px solid #e5e7eb;
+}
+
+.record-table th {
+    background-color: #f8fafc;
+    font-weight: 600;
+    color: #334155;
+}
+
+.record-table tr:hover {
+    background-color: #f1f5f9;
+    cursor: pointer;
+}
+
+.record-selected {
+    background-color: #dbeafe;
+}
+
+.card-soft {
+    background: linear-gradient(120deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.98));
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    box-shadow: 0 12px 24px rgba(15, 23, 42, 0.08);
+}

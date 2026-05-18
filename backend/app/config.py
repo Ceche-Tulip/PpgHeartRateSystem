@@ -26,6 +26,18 @@ SIMULATOR_POST_URL = f"http://localhost:{PORT}/api/device/push"
 MAX_RECORDING_POINTS = 180000  # 1 hour @ 50Hz
 SAMPLE_RATE = 50  # Hz
 
+# Debugging
+# Set PPG_DEBUG=1 in environment to enable verbose runtime HR/SNR debug logging
+DEBUG = os.getenv("PPG_DEBUG", "0") not in ("0", "false", "False", "")
+
+# Heart-rate EMA smoothing: weight applied to newest beat (alpha)
+# Higher alpha -> more responsive, lower alpha -> smoother/slower
+# Set via env PPG_HR_EMA_ALPHA (e.g., 0.18 for mild smoothing, 0.35 for more responsiveness)
+try:
+    HR_EMA_ALPHA = float(os.getenv("PPG_HR_EMA_ALPHA", "0.30"))
+except Exception:
+    HR_EMA_ALPHA = 0.30
+
 
 def ensure_directories():
     """Create necessary directories if they don't exist."""

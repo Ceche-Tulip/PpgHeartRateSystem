@@ -1,3 +1,6 @@
 ### docx ###
 docs/
 
+### data ###
+data/records/
+data/db/
