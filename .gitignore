@@ -4,3 +4,7 @@ docs/
 ### data ###
 data/records/
 data/db/
+
+### Python ###
+__pycache__/
+*.py[cod]

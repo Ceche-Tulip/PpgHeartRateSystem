@@ -153,6 +153,28 @@ createApp({
                     </div>
                 </div>
 
+                <!-- HRV Card -->
+                <div class="bg-white rounded-xl shadow p-6 border-2 border-purple-200 mb-6">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <p class="text-sm text-gray-700 font-medium">💓 心率变异性</p>
+                            <div class="flex items-baseline gap-2 mt-2">
+                                <p class="text-4xl font-bold mono text-purple-600">
+                                    {{ currentHRV !== null ? currentHRV.toFixed(1) : '--' }}
+                                </p>
+                                <span class="text-sm text-gray-600">ms</span>
+                            </div>
+                            <p class="text-xs text-gray-500 mt-2">RMSSD 指标 | 每 30 秒更新</p>
+                        </div>
+                        <div class="text-right">
+                            <p class="text-xs text-gray-600">状态：</p>
+                            <p :class="['text-sm font-medium mt-1', currentHRV && currentHRV > 30 ? 'text-green-600' : (currentHRV && currentHRV > 20 ? 'text-yellow-600' : 'text-gray-500')]">
+                                {{ currentHRV ? (currentHRV > 30 ? '良好' : (currentHRV > 20 ? '中等' : '偏低')) : '等待' }}
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="bg-white rounded-xl shadow-lg p-6 mb-6 overflow-hidden">
                     <h2 class="text-lg font-semibold text-gray-800 mb-4">PPG 信号波形</h2>
                     <div ref="chartContainer" class="chart-container"></div>
@@ -230,6 +252,17 @@ createApp({
                                         <p class="text-sm text-gray-800">{{ formatRecordTime(selectedRecord) }}</p>
                                     </div>
                                 </div>
+                            </div>
+
+                            <!-- Export Button -->
+                            <div class="mb-6">
+                                <button
+                                    @click="exportRecord(selectedRecord.id)"
+                                    :disabled="exportingRecordId === selectedRecord.id"
+                                    class="px-6 py-2 rounded-lg font-semibold bg-green-500 hover:bg-green-600 text-white transition disabled:opacity-50"
+                                >
+                                    {{ exportingRecordId === selectedRecord.id ? '导出中...' : '📥 导出为 CSV' }}
+                                </button>
                             </div>
 
                             <div v-if="historyChartLoading" class="text-center py-8 text-gray-500"><p>加载数据中...</p></div>
@@ -339,6 +372,7 @@ createApp({
         const recordList = ref([]);
         const selectedRecord = ref(null);
         const historyChartData = ref([]);
+        const exportingRecordId = ref(null);
 
         const sampleCount = ref(0);
         const maxValue = computed(() => (signalData.value.length === 0 ? 0 : Math.max(...signalData.value)));
@@ -354,6 +388,7 @@ createApp({
         const currentHRInstant = ref(null);
         const hrTrend = ref([]);
         const signalQuality = ref(null);
+        const currentHRV = ref(null);  // RMSSD in ms
         let hrSparklineChart = null;
         let qualityGaugeChart = null;
 
@@ -770,6 +805,10 @@ createApp({
                                 signalQuality.value = message.metrics.snr;
                                 updateQualityGauge();
                             }
+                            
+                            if (message.metrics.hrv && message.metrics.hrv.rmssd !== null && message.metrics.hrv.rmssd !== undefined) {
+                                currentHRV.value = message.metrics.hrv.rmssd;
+                            }
                         }
                     } catch (e) {
                         console.error('Error processing message:', e);
@@ -884,6 +923,33 @@ createApp({
                 alert(`停止录制失败：${e.message || e}`);
             } finally {
                 recordingLoading.value = false;
+            }
+        };
+
+        const exportRecord = async (recordId) => {
+            exportingRecordId.value = recordId;
+            try {
+                const response = await fetch(apiUrl(`/api/record/export/${recordId}`));
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                
+                const blob = await response.blob();
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `ppg_record_${recordId}_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5)}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                window.URL.revokeObjectURL(url);
+                
+                alert(`记录 #${recordId} 导出成功`);
+            } catch (e) {
+                console.error('Error exporting record:', e);
+                alert(`导出失败：${e.message || e}`);
+            } finally {
+                exportingRecordId.value = null;
             }
         };
 
@@ -1010,6 +1076,7 @@ createApp({
             qualityStatusClass,
             qualityLabel,
             qualityLabelClass,
+            currentHRV,
             totalRecords,
             totalPoints,
             latestRecord,
@@ -1025,8 +1092,10 @@ createApp({
             recordList,
             selectedRecord,
             historyChartData,
+            exportingRecordId,
             loadRecordList,
             selectRecord,
+            exportRecord,
             switchToHistory,
             switchToProfile,
         };

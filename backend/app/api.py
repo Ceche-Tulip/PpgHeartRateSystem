@@ -341,6 +341,89 @@ async def list_records(user_id: int):
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
+@router.get("/record/export/{record_id}")
+async def export_record_csv(record_id: int):
+    """
+    Export a specific record as CSV file for download.
+    
+    Args:
+        record_id (int): Record ID
+        
+    Returns:
+        FileResponse: CSV file with header and data
+        
+    Example:
+        GET /api/record/export/1
+    """
+    from fastapi.responses import StreamingResponse
+    import io
+    
+    try:
+        await ensure_db_ready()
+        if models.async_session_local is None:
+            raise HTTPException(status_code=500, detail="Database not initialized")
+
+        async with models.async_session_local() as session:
+            result = await session.execute(
+                select(MeasurementRecord)
+                .where(MeasurementRecord.id == record_id)
+            )
+            record = result.scalar_one_or_none()
+
+            if not record:
+                raise HTTPException(status_code=404, detail=f"Record {record_id} not found")
+
+            filepath = Path(record.file_path)
+            if not filepath.exists():
+                raise HTTPException(status_code=404, detail=f"CSV file not found for record {record_id}")
+
+            # Read and enhance CSV with metadata
+            def generate_csv():
+                output = io.StringIO()
+                writer = csv.writer(output)
+                
+                # Write metadata header
+                writer.writerow(["# PPG Measurement Record"])
+                writer.writerow([f"# Record ID: {record.id}"])
+                writer.writerow([f"# User ID: {record.user_id}"])
+                writer.writerow([f"# Start Time: {datetime.fromtimestamp(record.start_ts_ms/1000, tz=timezone.utc).isoformat()}"])
+                writer.writerow([f"# Duration: {(record.end_ts_ms - record.start_ts_ms) / 1000:.1f} seconds"])
+                writer.writerow([f"# Sample Rate: {record.sample_rate} Hz"])
+                writer.writerow([f"# Point Count: {record.point_count}"])
+                writer.writerow([])
+                
+                # Write data header
+                writer.writerow(["timestamp_ms", "value"])
+                
+                yield output.getvalue()
+                output.truncate(0)
+                output.seek(0)
+                
+                # Append data from CSV file
+                with open(filepath, 'r') as f:
+                    reader = csv.reader(f)
+                    next(reader)  # Skip original header
+                    for row in reader:
+                        writer.writerow(row)
+                        yield output.getvalue()
+                        output.truncate(0)
+                        output.seek(0)
+
+            filename = f"ppg_record_{record.id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+            
+            return StreamingResponse(
+                generate_csv(),
+                media_type="text/csv",
+                headers={"Content-Disposition": f"attachment; filename={filename}"}
+            )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Error exporting record {record_id}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
 @router.get("/record/data/{record_id}")
 async def get_record_data(record_id: int):
     """
